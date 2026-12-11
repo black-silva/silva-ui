@@ -98,7 +98,7 @@ export const action = style({
   border: 'none',
   cursor: 'pointer',
   backgroundColor: tokens.colors.primary,
-  color: tokens.colors.white,
+  color: tokens.colors.primaryContrast,
   transition: 'background-color 150ms ease',
 });
 

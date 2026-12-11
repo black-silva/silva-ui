@@ -38,9 +38,18 @@ function getDynamicColorTheme(name: string): ThemeStyle | undefined {
       palette[index] ?? baseColors[token as keyof typeof baseColors],
     ]),
   );
+  // Dark named themes need much gentler surface tints: at 20–30% a
+  // bright accent such as white makes text on card/subtle unreadable.
+  // Mix in linear sRGB, as with the named scale, while keeping the existing
+  // light surface stops. Muted text is derived from the mode's foreground.
+  const darkSurface = (percent: number) =>
+    `color-mix(in srgb-linear, var(${themeColorVariable}) ${percent}%, var(${themeBaseVariable}))`;
+  const muted = `color-mix(in srgb-linear, ${baseColors.secondary} ${isDark ? 85 : 90}%, ${isDark ? 'black' : 'white'})`;
   const semanticValues = {
     ...baseColors,
     ...templateValues,
+    ...(isDark ? { background: darkSurface(4), card: darkSurface(7), subtle: darkSurface(10) } : {}),
+    muted,
     // Keep readable mode-specific text instead of using a hue's 100% stop.
     secondary: baseColors.secondary,
     primary: palette[9] ?? baseColors.primary,
