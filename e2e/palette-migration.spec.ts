@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 // Import through Vite to exercise the public API, generated CSS and the real CSS engine.
 const fsRoot = `/silva-ui/previews/@fs${process.cwd()}`;
@@ -255,4 +256,86 @@ test('scoped custom themes apply real vanilla-extract classes without shadowing 
   expect(result.appliedNames).toEqual(['brand', 'Alphabetic', 'red', 'dark-blue', 'red5', 'light-red11']);
   expect(result.invalidDynamicColor).toBe('definitelynotacolor');
   expect(result.badErrors).toHaveLength(2);
+});
+
+test('all named themes keep secondary and muted readable on their three surfaces', async ({ page }) => {
+  const source = readFileSync('src/core/colors/index.ts', 'utf8').split('export type ColorShade')[0];
+  const names = [...source.matchAll(/'([a-z]+)'/g)].map(match => match[1]);
+  expect(names).toHaveLength(148);
+  const failures = await page.evaluate(async ({ root, names }) => {
+    const api = await import(/* @vite-ignore */ `${root}/src/index.ts`);
+    const { createElement: h, render } = await import(/* @vite-ignore */ `${root}/node_modules/hono/dist/jsx/dom/index.js`);
+    render(h('div', {}, ...['light', 'dark'].flatMap(mode => names.map(name =>
+      h(api.Theme, { name: `${mode}-${name}`, 'data-case': `${mode}-${name}` })))), document.body);
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d')!;
+    const probe = document.createElement('span'); document.body.appendChild(probe);
+    const linear = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const luminance = (value: string) => {
+      probe.style.color = value; const color = getComputedStyle(probe).color;
+      ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    const failures: string[] = [];
+    for (const mode of ['light', 'dark']) for (const name of names) {
+      const scope = document.querySelector(`[data-case="${mode}-${name}"]`)!;
+      scope.appendChild(probe);
+      for (const foreground of ['secondary', 'muted']) for (const surface of ['background', 'card', 'subtle']) {
+        const a = luminance(api.themeColors[foreground]); const b = luminance(api.themeColors[surface]);
+        const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        if (ratio < 4.5) failures.push(`${mode}-${name} ${foreground}/${surface}: ${ratio.toFixed(3)}`);
+      }
+    }
+    return failures;
+  }, { root: fsRoot, names });
+  expect(failures).toEqual([]);
+});
+
+test('named accent foreground maximises the worst primary-state contrast', async ({ page }) => {
+  const source = readFileSync('src/core/colors/index.ts', 'utf8').split('export type ColorShade')[0];
+  const names = [...source.matchAll(/'([a-z]+)'/g)].map(match => match[1]);
+  expect(names).toHaveLength(148);
+  const failures = await page.evaluate(async ({ root, names }) => {
+    const api = await import(/* @vite-ignore */ `${root}/src/index.ts`);
+    const { createElement: h, render } = await import(/* @vite-ignore */ `${root}/node_modules/hono/dist/jsx/dom/index.js`);
+    render(h('div', {}, ...['light', 'dark'].flatMap(mode => names.map(name =>
+      h(api.Theme, { name: `${mode}-${name}`, 'data-case': `${mode}-${name}` })))), document.body);
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext('2d')!;
+    const linear = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const failures: string[] = [];
+    for (const mode of ['light', 'dark']) for (const name of names) {
+      ctx.fillStyle = name; ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      const accent = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      const backgrounds = [0.8, 0.9, 1].map(p => p * accent + (mode === 'dark' ? 0 : 1 - p));
+      const black = (Math.min(...backgrounds) + 0.05) / 0.05;
+      const white = 1.05 / (Math.max(...backgrounds) + 0.05);
+      const scope = document.querySelector(`[data-case="${mode}-${name}"]`)!;
+      const probe = document.createElement('span'); scope.appendChild(probe);
+      probe.style.color = api.themeColors.primaryContrast;
+      const actual = getComputedStyle(probe).color;
+      const expected = white > black ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)';
+      if (actual !== expected) failures.push(`${mode}-${name}: ${actual} instead of ${expected}`);
+      probe.remove();
+    }
+    return failures;
+  }, { root: fsRoot, names });
+  expect(failures).toEqual([]);
+});
+
+test('alert dialog action uses the semantic primary contrast', async ({ page }) => {
+  const result = await page.evaluate(async (root) => {
+    const api = await import(/* @vite-ignore */ `${root}/src/index.ts`);
+    const { createElement: h, render } = await import(/* @vite-ignore */ `${root}/node_modules/hono/dist/jsx/dom/index.js`);
+    render(h(api.Theme, { name: 'light', accentColor: 'yellow' },
+      h(api.AlertDialogAction, { id: 'action' }, 'Continue')), document.body);
+    const action = document.querySelector('#action')!;
+    const probe = document.createElement('span'); action.appendChild(probe);
+    probe.style.color = api.themeColors.primaryContrast;
+    return { action: getComputedStyle(action).color, expected: getComputedStyle(probe).color };
+  }, fsRoot);
+  expect(result.action).toBe(result.expected);
+  expect(result.action).toBe('rgb(0, 0, 0)');
 });
